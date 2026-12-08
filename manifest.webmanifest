@@ -1,0 +1,16 @@
+{
+  "name": "Vendedor de Repuestos",
+  "short_name": "Vendedor",
+  "description": "Ventas, cobros y notas de venta para el ERP Repuestos, sin internet.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F3F4F6",
+  "theme_color": "#1F3864",
+  "icons": [
+    {"src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}

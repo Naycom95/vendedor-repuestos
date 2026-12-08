@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1F3864">
+<title>Vendedor de Repuestos</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--navy:#1F3864;--orange:#C55A11;--bg:#F3F4F6;--card:#fff;--line:#E3E5E8;--txt:#1d1d1f;--muted:#6b7280;--ok:#2E7D32;--bad:#C62828;--warn:#B26A00}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--navy);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 14px 10px;display:flex;align-items:center;gap:10px}
+header h1{font-size:17px;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header .badge{font-size:12px;background:rgba(255,255,255,.15);padding:4px 8px;border-radius:12px;white-space:nowrap}
+header .badge.alert{background:var(--orange)}
+main{padding:12px 12px calc(84px + env(safe-area-inset-bottom))}
+nav{position:fixed;bottom:0;left:0;right:0;z-index:5;background:#fff;border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;background:none;padding:9px 0 8px;font-size:12px;color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:2px}
+nav button svg{width:24px;height:24px}
+nav button.on{color:var(--navy);font-weight:700}
+.card{background:var(--card);border-radius:14px;padding:12px;margin-bottom:12px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.card h2{font-size:15px;margin:0 0 8px;color:var(--navy)}
+.row{display:flex;gap:8px;align-items:center}
+.row.wrap{flex-wrap:wrap}
+.grow{flex:1;min-width:0}
+input,select,textarea{font:inherit;width:100%;padding:11px 12px;border:1px solid #cfd3d8;border-radius:10px;background:#fff;color:var(--txt)}
+input:focus,select:focus,textarea:focus{outline:2px solid #9DB6E3;border-color:#5b7fc4}
+label.lbl{display:block;font-size:13px;color:var(--muted);margin:8px 0 4px}
+button.btn{font:inherit;font-weight:600;border:0;border-radius:10px;padding:12px 14px;background:var(--navy);color:#fff;cursor:pointer}
+button.btn.sec{background:#E8ECF4;color:var(--navy)}
+button.btn.or{background:var(--orange)}
+button.btn.ok{background:var(--ok)}
+button.btn.bad{background:#fdecec;color:var(--bad)}
+button.btn.sm{padding:8px 10px;font-size:14px}
+button.btn.block{width:100%}
+button:disabled{opacity:.45}
+.muted{color:var(--muted);font-size:13px}
+.small{font-size:13px}
+.money{font-variant-numeric:tabular-nums;white-space:nowrap}
+.pill{display:inline-block;font-size:12px;padding:2px 8px;border-radius:10px;background:#EEF1F6;color:#3b4a66}
+.pill.ok{background:#E6F4EA;color:var(--ok)}.pill.bad{background:#FDECEC;color:var(--bad)}.pill.warn{background:#FFF4E0;color:var(--warn)}
+.list .it{display:flex;gap:10px;padding:10px 2px;border-top:1px solid var(--line);align-items:center}
+.list .it:first-child{border-top:0}
+.it .t{font-weight:600}
+.it .s{font-size:13px;color:var(--muted)}
+.res .it{cursor:pointer}
+.res .it:active{background:#F5F7FB}
+.stock{font-size:12px;font-weight:700;min-width:54px;text-align:right}
+.stock.zero{color:var(--bad)}
+.tot{display:flex;justify-content:space-between;align-items:baseline;font-size:22px;font-weight:800;color:var(--navy)}
+.seg{display:flex;background:#E8ECF4;border-radius:10px;padding:3px;gap:3px}
+.seg button{flex:1;border:0;background:none;padding:9px 4px;border-radius:8px;font:inherit;font-size:14px;color:var(--navy)}
+.seg button.on{background:#fff;font-weight:700;box-shadow:0 1px 2px rgba(0,0,0,.1)}
+.qty{display:flex;align-items:center;gap:6px}
+.qty button{width:36px;height:36px;border-radius:10px;border:1px solid #cfd3d8;background:#fff;font-size:20px;line-height:1}
+.qty input{width:64px;text-align:center;padding:8px 4px}
+.empty{text-align:center;color:var(--muted);padding:26px 10px}
+.warnbox{background:#FFF4E0;color:#7a4a00;border-radius:10px;padding:10px;font-size:14px;margin:8px 0}
+.okbox{background:#E6F4EA;color:#1f5f26;border-radius:10px;padding:10px;font-size:14px;margin:8px 0}
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:flex-end;justify-content:center;z-index:20}
+#modal.on{display:flex}
+#modal .box{background:#fff;width:100%;max-width:560px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
+#modal h3{margin:0 0 10px;color:var(--navy)}
+#toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:20px;font-size:14px;z-index:30;display:none;max-width:90vw;text-align:center}
+pre.ticket{font:12px/1.25 ui-monospace,Menlo,Consolas,monospace;background:#fff;border:1px dashed #bbb;padding:8px;overflow:auto;white-space:pre}
+.hide{display:none!important}
+a{color:var(--navy)}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="hTienda">Vendedor de Repuestos</h1>
+  <span class="badge" id="hEstado">sin catálogo</span>
+</header>
+<main id="main"></main>
+<nav id="nav">
+  <button data-v="vender" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.5L21 8H6"/><circle cx="10" cy="20" r="1.4"/><circle cx="17" cy="20" r="1.4"/></svg>Vender</button>
+  <button data-v="cobrar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 9v6M18 9v6"/></svg>Cobrar</button>
+  <button data-v="notas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6M9 13h8M9 17h6"/></svg>Notas</button>
+  <button data-v="menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>Menú</button>
+</nav>
+<div id="modal"><div class="box" id="mbox"></div></div>
+<div id="toast"></div>
+<input type="file" id="fileCat" accept=".json,application/json,text/plain" class="hide">
+<input type="file" id="fileResp" accept=".json,application/json,text/plain" class="hide">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous"></script>
+<script src="app.js"></script>
+</body>
+</html>
