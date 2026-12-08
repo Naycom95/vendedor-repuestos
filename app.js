@@ -1,9 +1,10 @@
 /* Vendedor de Repuestos — app de venta en el celular para el ERP Repuestos (Excel).
    Funciona sin internet. Los datos quedan solo en este celular (localStorage).
    Catálogo: archivo .json que genera el ERP (ENVIAR CATÁLOGO AL CELULAR).
-   Ventas y cobros: archivo .txt que se importa en el ERP (IMPORTAR VENTAS DEL CELULAR). */
+   Ventas y cobros: archivo .txt que se importa en el ERP (IMPORTAR VENTAS DEL CELULAR).
+   Por internet: botón SINCRONIZAR (buzón en una hoja de Google del dueño; mismos formatos). */
 'use strict';
-const APP_VER = '1.0.0';
+const APP_VER = '1.1.0';
 const KEY = 'erpcel_v1';
 const LISTAS = ['PÚBLICO', 'TALLER', 'MAYORISTA'];
 const PAGOS = ['EFECTIVO', 'QR', 'TRANSFERENCIA', 'CRÉDITO'];
@@ -18,12 +19,13 @@ let ultimaBusqueda = '';
 
 function estadoVacio() {
   return { ver: 1, cat: null, seqNM: 1, seqCM: 1, ventas: [], cobros: [], clientesNuevos: [],
-           ajustes: { vendedor: '', cols: 48, escpos: true, verCostos: false }, ultEnvio: null };
+           ajustes: { vendedor: '', cols: 48, escpos: true, verCostos: false }, ultEnvio: null,
+           sync: { url: '', clave: '', ult: null, ultTexto: '' } };
 }
 function cargar() {
   try {
     const t = localStorage.getItem(KEY);
-    if (t) { const o = JSON.parse(t); return Object.assign(estadoVacio(), o, { ajustes: Object.assign(estadoVacio().ajustes, o.ajustes || {}) }); }
+    if (t) { const o = JSON.parse(t); return Object.assign(estadoVacio(), o, { ajustes: Object.assign(estadoVacio().ajustes, o.ajustes || {}), sync: Object.assign(estadoVacio().sync, o.sync || {}) }); }
   } catch (e) { console.error(e); }
   return estadoVacio();
 }
@@ -176,6 +178,7 @@ function cabecera() {
   if (!S.cat) { b.textContent = 'sin catálogo'; b.className = 'badge alert'; }
   else if (nP) { b.textContent = nP + ' por pasar al ERP'; b.className = 'badge alert'; }
   else { b.textContent = 'al día'; b.className = 'badge'; }
+  $('#hSync').classList.toggle('hide', !syncListo());
 }
 function render() {
   cabecera();
@@ -720,7 +723,16 @@ function pdfCarta(jsPDF, d, t) {
 function renderMenu() {
   const nV = S.ventas.filter(v => !v.enErp).length, nC = S.cobros.filter(c => !c.enErp).length, nK = S.clientesNuevos.length;
   $('#main').innerHTML = `
-  <div class="card"><h2>Pasar al ERP</h2>
+  <div class="card"><h2>Sincronizar por internet</h2>
+    ${syncListo() ? `<button class="btn block" id="mSync">SINCRONIZAR AHORA</button>
+      <div class="muted" style="margin-top:6px">Sube sus notas y cobros al buzón y baja el stock, precios y deudas que dejó el ERP. En la PC use <b>SINCRONIZAR CELULAR</b>.</div>
+      ${S.sync.ult ? `<div class="muted" style="margin-top:4px">Última sincronización: ${esc(S.sync.ult)}</div>` : ''}`
+    : '<div class="small">Todavía no está configurado. Se configura solo al cargar un catálogo del ERP que ya tenga la sincronización activada, o escriba aquí los datos.</div>'}
+    <details style="margin-top:8px"><summary class="small">Datos del buzón</summary>
+      <label class="lbl">Dirección (termina en /exec)</label><input id="sUrl" value="${esc(S.sync.url)}" autocomplete="off">
+      <label class="lbl">Clave</label><input id="sClave" value="${esc(S.sync.clave)}" autocomplete="off">
+      <br><button class="btn sec block" id="sGuardar" style="margin-top:8px">Guardar y probar</button></details></div>
+  <div class="card"><h2>Pasar al ERP por archivo</h2>
     ${nV + nC + nK ? `<div class="warnbox">${nV} nota(s), ${nC} cobro(s) y ${nK} cliente(s) nuevo(s) todavía no están en el ERP.</div>` : '<div class="okbox">Todo lo del celular ya está en el ERP.</div>'}
     <button class="btn or block" id="mEnviar" ${nV + nC + nK ? '' : 'disabled'}>ENVIAR VENTAS AL ERP</button>
     <div class="muted" style="margin-top:6px">Genera un archivo .txt: mándelo a su PC (WhatsApp) y en el ERP use <b>IMPORTAR VENTAS DEL CELULAR</b>. Puede enviarlo las veces que quiera: el ERP no duplica.</div>
@@ -745,6 +757,12 @@ function renderMenu() {
     <p><b>Importante:</b> los datos viven solo en este celular. Pase sus ventas al ERP seguido y no borre los datos de Chrome.</p>
     <p class="muted">Versión ${APP_VER}</p></div></div>`;
   $('#mEnviar').onclick = enviarAlErp;
+  if ($('#mSync')) $('#mSync').onclick = () => sincronizar();
+  $('#sGuardar').onclick = async () => {
+    S.sync.url = $('#sUrl').value.trim(); S.sync.clave = $('#sClave').value.trim(); guardar();
+    try { await llamarBuzon({ accion: 'ping' }); toast('Conexión correcta'); renderMenu(); cabecera(); }
+    catch (err) { aviso('No se pudo conectar: ' + err.message); }
+  };
   $('#mCargar').onclick = () => $('#fileCat').click();
   $('#aVend').onchange = e => { S.ajustes.vendedor = e.target.value.trim(); guardar(); toast('Guardado'); };
   $('#aCols').onclick = e => { const x = e.target.closest('button'); if (!x) return; S.ajustes.cols = +x.dataset.c; guardar(); renderMenu(); };
@@ -769,7 +787,7 @@ $('#fileCat').onchange = async e => {
     cargarCatalogo(o);
   } catch (err) { aviso('No se pudo cargar el catálogo: ' + err.message); }
 };
-function cargarCatalogo(o) {
+function cargarCatalogo(o, silencioso = false) {
   const impNM = new Set(o.imp?.NM || []), impCM = new Set(o.imp?.CM || []);
   let marcadas = 0;
   for (const v of S.ventas) if (!v.enErp && impNM.has(v.nro)) { v.enErp = true; marcadas++; }
@@ -786,8 +804,10 @@ function cargarCatalogo(o) {
   S.ventas = S.ventas.filter(v => !(v.enErp && v.fecha < lim));
   S.cobros = S.cobros.filter(c => !(c.enErp && c.fecha < lim));
   S.cat = o;
+  if (o.sync && o.sync.url) { S.sync.url = o.sync.url; S.sync.clave = o.sync.clave || ''; }
   guardar(); indexar(); render();
   const faltan = pendVentas().length + pendCobros().length;
+  if (silencioso) return { marcadas, faltan };
   aviso(`Catálogo del ${o.generado} cargado: ${o.p.length} repuestos y ${o.c.length} clientes.` +
     (marcadas ? `\n${marcadas} documento(s) del celular ya figuran en el ERP.` : '') +
     (faltan ? `\n\nOjo: ${faltan} documento(s) del celular todavía no están en el ERP; su stock y deudas se descuentan aquí hasta que los importe.` : ''), 'Catálogo cargado');
@@ -828,6 +848,59 @@ async function enviarAlErp() {
   }
 }
 
+// ------------------------------------------------------------------ SINCRONIZACIÓN POR INTERNET
+function syncListo() { return !!(S.sync && /^https:\/\/script\.google(usercontent)?\.com\//.test(S.sync.url) && S.sync.clave); }
+async function llamarBuzon(cuerpo, ms = 45000) {
+  if (!navigator.onLine) throw new Error('No hay internet en este momento.');
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
+  try {
+    // text/plain evita la verificación previa (CORS) de Google
+    const r = await fetch(S.sync.url, { method: 'POST', body: JSON.stringify(Object.assign({ clave: S.sync.clave }, cuerpo)), redirect: 'follow', signal: ctl.signal });
+    const o = JSON.parse(await r.text());
+    if (!o.ok) throw new Error(o.error || 'el buzón respondió con error');
+    return o;
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('El buzón tardó demasiado. Intente de nuevo.');
+    if (e instanceof SyntaxError) throw new Error('Respuesta rara del buzón: revise la dirección.');
+    throw e;
+  } finally { clearTimeout(t); }
+}
+let sincronizando = false;
+async function sincronizar(silencioso = false) {
+  if (sincronizando || !syncListo()) return;
+  sincronizando = true; $('#hSync').classList.add('gira');
+  let subidas = 0, res = null;
+  try {
+    const nV = S.ventas.filter(v => !v.enErp).length, nC = S.cobros.filter(c => !c.enErp).length, nK = S.clientesNuevos.length;
+    if (nV + nC + nK) {
+      const txt = textoParaErp();
+      const sinCab = txt.slice(txt.indexOf('\n'));        // la cabecera lleva la hora: no cuenta para comparar
+      if (sinCab !== S.sync.ultTexto) {
+        await llamarBuzon({ accion: 'subirVentas', vendedor: S.ajustes.vendedor, datos: txt });
+        for (const v of S.ventas) if (!v.enErp) v.enviado = true;
+        for (const c of S.cobros) if (!c.enErp) c.enviado = true;
+        S.sync.ultTexto = sinCab; subidas = nV + nC + nK;
+      }
+    }
+    const o = await llamarBuzon({ accion: 'bajarCatalogo' });
+    if (o.datos) {
+      const cat = JSON.parse(o.datos);
+      if (cat.tipo === 'ERP-REPUESTOS-CATALOGO') res = cargarCatalogo(cat, true);
+    }
+    const ahora = new Date();
+    S.sync.ult = fechaBO(hoyISO(ahora)) + ' ' + horaHM(ahora);
+    guardar(); render();
+    const msg = (subidas ? `Subidos ${subidas} documento(s). ` : '') +
+      (res ? `Catálogo del ${S.cat.generado}.` + (res.faltan ? ` Faltan ${res.faltan} en el ERP: en la PC use SINCRONIZAR CELULAR.` : ' Todo al día.') : 'El ERP todavía no subió catálogo.');
+    if (silencioso) toast(msg, 3500); else aviso(msg, 'Sincronizado');
+  } catch (err) {
+    guardar();
+    if (silencioso) toast('Sin sincronizar: ' + err.message, 3500);
+    else aviso('No se pudo sincronizar: ' + err.message + '\n\nSus ventas siguen guardadas en el celular. También puede usar ENVIAR VENTAS AL ERP (archivo).');
+  } finally { sincronizando = false; $('#hSync').classList.remove('gira'); }
+}
+$('#hSync').onclick = () => sincronizar();
+
 // ------------------------------------------------------------------ inicio
 indexar();
 render();
@@ -835,4 +908,4 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 window.addEventListener('beforeunload', guardar);
 // para pruebas automáticas
-window.__app = { pdfB64: (d, t, tam) => { const { jsPDF } = window.jspdf; return (tam === '80' ? pdf80(jsPDF, d, t) : pdfCarta(jsPDF, d, t)).output('datauristring'); }, S: () => S, cargarCatalogo, textoParaErp, textoTicket, numLetras, buscar, saldoCliente, deudas, stockDisp: c => stockDisp(prod(c)), carrito: () => carrito, agregar, registrarVenta };
+window.__app = { sincronizar, llamarBuzon, pdfB64: (d, t, tam) => { const { jsPDF } = window.jspdf; return (tam === '80' ? pdf80(jsPDF, d, t) : pdfCarta(jsPDF, d, t)).output('datauristring'); }, S: () => S, cargarCatalogo, textoParaErp, textoTicket, numLetras, buscar, saldoCliente, deudas, stockDisp: c => stockDisp(prod(c)), carrito: () => carrito, agregar, registrarVenta };

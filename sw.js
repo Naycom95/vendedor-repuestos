@@ -1,5 +1,5 @@
 // Guarda la app en el celular para que funcione sin internet.
-const CACHE = 'vendedor-v1.0.1';
+const CACHE = 'vendedor-v1.1.0';
 const CDN = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
 const ARCHIVOS = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => {
