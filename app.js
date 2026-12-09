@@ -4,7 +4,7 @@
    Ventas y cobros: archivo .txt que se importa en el ERP (IMPORTAR VENTAS DEL CELULAR).
    Por internet: botón SINCRONIZAR (buzón en una hoja de Google del dueño; mismos formatos). */
 'use strict';
-const APP_VER = '1.1.0';
+const APP_VER = '1.2.0';
 const KEY = 'erpcel_v1';
 const LISTAS = ['PÚBLICO', 'TALLER', 'MAYORISTA'];
 const PAGOS = ['EFECTIVO', 'QR', 'TRANSFERENCIA', 'CRÉDITO'];
@@ -18,7 +18,7 @@ let carrito = nuevoCarrito();
 let ultimaBusqueda = '';
 
 function estadoVacio() {
-  return { ver: 1, cat: null, seqNM: 1, seqCM: 1, ventas: [], cobros: [], clientesNuevos: [],
+  return { ver: 1, cat: null, seqNM: 1, seqCM: 1, seqPM: 1, seqGM: 1, ventas: [], cobros: [], clientesNuevos: [], pedidos: [], gastos: [], pedCambios: {},
            ajustes: { vendedor: '', cols: 48, escpos: true, verCostos: false }, ultEnvio: null,
            sync: { url: '', clave: '', ult: null, ultTexto: '' } };
 }
@@ -84,6 +84,14 @@ function prod(cod) { return CAT ? CAT.porCod.get(String(cod).toUpperCase()) : nu
 // ventas del celular que el ERP todavía no tiene
 const pendVentas = () => S.ventas.filter(v => !v.enErp && v.estado === 'VIGENTE');
 const pendCobros = () => S.cobros.filter(c => !c.enErp && c.estado === 'VIGENTE');
+const pendPedidos = () => S.pedidos.filter(p => !p.enErp);
+const pendGastos = () => S.gastos.filter(g => !g.enErp);
+const cambiosPedEnviar = () => Object.keys(S.pedCambios).filter(n => S.pedCambios[n].enviar && !S.pedCambios[n].enviadoEn);
+const ahoraTxt = (d = new Date()) => hoyISO(d) + ' ' + horaHM(d);
+function totalPendientes() {
+  return S.ventas.filter(v => !v.enErp).length + S.cobros.filter(c => !c.enErp).length + S.clientesNuevos.length +
+    pendPedidos().length + pendGastos().length + Object.keys(S.pedCambios).filter(n => S.pedCambios[n].enviar).length;
+}
 
 function vendidoLocal(cod) {
   let b = 0;
@@ -173,7 +181,7 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => ir(b.data
 function ir(v) { vista = v; document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); render(); window.scrollTo(0, 0); }
 function cabecera() {
   $('#hTienda').textContent = S.cat?.tienda?.nombre || 'Vendedor de Repuestos';
-  const nP = pendVentas().length + pendCobros().length + S.ventas.filter(v => !v.enErp && v.estado === 'ANULADA').length;
+  const nP = pendVentas().length + pendCobros().length + S.ventas.filter(v => !v.enErp && v.estado === 'ANULADA').length + pendPedidos().length + pendGastos().length;
   const b = $('#hEstado');
   if (!S.cat) { b.textContent = 'sin catálogo'; b.className = 'badge alert'; }
   else if (nP) { b.textContent = nP + ' por pasar al ERP'; b.className = 'badge alert'; }
@@ -184,7 +192,7 @@ function render() {
   cabecera();
   const m = $('#main');
   if (!S.cat && vista !== 'menu') { m.innerHTML = sinCatalogoHTML(); enlazarSinCat(); return; }
-  ({ vender: renderVender, cobrar: renderCobrar, notas: renderNotas, menu: renderMenu })[vista]();
+  ({ vender: renderVender, cobrar: renderCobrar, pedidos: renderPedidos, gastos: renderGastos, notas: renderNotas, menu: renderMenu })[vista]();
 }
 function sinCatalogoHTML() {
   return `<div class="card"><h2>Bienvenido</h2>
@@ -211,9 +219,11 @@ function renderVender() {
   <div class="card">
     <input id="q" type="search" placeholder="Buscar: nombre, código, SN, vehículo…" value="${esc(ultimaBusqueda)}" autocomplete="off">
     <div id="res" class="list res"></div>
+    <button class="btn sec sm" id="bLibre" style="margin-top:8px">+ Repuesto que no está en el catálogo (pedido)</button>
   </div>
   <div class="card" id="cCarro">
     <h2>Nota de venta ${carrito.items.length ? `<span class="pill">${carrito.items.length} ítem(s)</span>` : ''}</h2>
+    ${carrito.pedidoRef ? `<div class="okbox row"><div class="grow">Entregando el pedido <b>${esc(carrito.pedidoRef)}</b></div><button class="btn sec sm" id="bQuitarPed">Quitar</button></div>` : ''}
     <div id="items" class="list"></div>
     ${carrito.items.length ? `
     <label class="lbl">Forma de pago</label>
@@ -222,7 +232,8 @@ function renderVender() {
     <label class="lbl">Observaciones (opcional)</label>
     <input id="obs" value="${esc(carrito.obs)}" placeholder="Ej.: placa, mecánico, entrega…">
     <div class="tot" style="margin-top:12px"><span>Total</span><span class="money">Bs ${bs(tot)}</span></div>
-    <div class="row" style="margin-top:12px"><button class="btn bad sm" id="bVaciar">Vaciar</button><button class="btn or grow" id="bReg">REGISTRAR VENTA</button></div>` : '<div class="empty">Busque un repuesto y tóquelo para agregarlo.</div>'}
+    <div class="row" style="margin-top:12px"><button class="btn bad sm" id="bVaciar">Vaciar</button>${carrito.pedidoRef ? '' : '<button class="btn sec grow" id="bPed">GUARDAR PEDIDO</button>'}</div>
+    <button class="btn or block" id="bReg" style="margin-top:8px">REGISTRAR VENTA</button>` : '<div class="empty">Busque un repuesto y tóquelo para agregarlo. Para un encargo, arme la lista y toque GUARDAR PEDIDO.</div>'}
   </div>`;
   $('#bCli').onclick = () => elegirCliente(n => { carrito.cliente = n; carrito.items.forEach(i => i.manual = false); renderVender(); });
   const q = $('#q');
@@ -234,7 +245,27 @@ function renderVender() {
     $('#obs').oninput = e => carrito.obs = e.target.value;
     $('#bVaciar').onclick = async () => { if (await confirmar('¿Vaciar la nota?')) { carrito = Object.assign(nuevoCarrito(), { cliente: carrito.cliente }); renderVender(); } };
     $('#bReg').onclick = registrarVenta;
+    $('#bPed') && ($('#bPed').onclick = guardarPedido);
   }
+  $('#bLibre').onclick = () => itemLibre();
+  $('#bQuitarPed') && ($('#bQuitarPed').onclick = () => { carrito.pedidoRef = ''; renderVender(); });
+}
+function itemLibre() {
+  modal(`<h3>Repuesto fuera del catálogo</h3><div class="muted">Solo para PEDIDOS: se encarga y se compra al mayorista. Para venderlo, primero debe crearse en el ERP.</div>
+    <label class="lbl">Descripción (repuesto, vehículo, motor…)</label><input id="lDesc" placeholder="Ej.: Alternador Hilux 2010 2KD">
+    <label class="lbl">Cantidad</label><input id="lCant" inputmode="decimal" value="1">
+    <label class="lbl">Precio estimado c/u (opcional)</label><input id="lPre" inputmode="decimal" placeholder="0">
+    <br><div class="row"><button class="btn sec grow" id="lCan">Cancelar</button><button class="btn grow" id="lOk">Agregar</button></div>`, b => {
+    b.querySelector('#lDesc').focus();
+    b.querySelector('#lCan').onclick = cerrarModal;
+    b.querySelector('#lOk').onclick = () => {
+      const desc = b.querySelector('#lDesc').value.trim().toUpperCase(), cant = numIn(b.querySelector('#lCant').value), pre = numIn(b.querySelector('#lPre').value);
+      if (desc.length < 3) return toast('Escriba qué repuesto es');
+      if (cant <= 0) return toast('Cantidad no válida');
+      carrito.items.push({ cod: '', libre: true, desc, pres: '', cant, precio: r2(Math.max(0, pre)), dsc: 0, manual: true });
+      cerrarModal(); renderVender();
+    };
+  });
 }
 function pintarResultados() {
   const box = $('#res'); if (!box) return;
@@ -269,8 +300,8 @@ function pintarItems() {
     const p = prod(it.cod);
     const falta = p && it.base > stockDisp(p) + 1e-6;
     return `<div class="it" data-i="${i}" style="flex-wrap:wrap">
-      <div class="grow" style="min-width:60%"><div class="t">${esc(it.desc)}${it.pres === 'UND' ? ' <span class="pill">suelto</span>' : ''}</div>
-      <div class="s">${esc(it.cod)} · Bs ${bs(it.precio)}${it.dsc ? ' − ' + Math.round(it.dsc * 100) + '%' : ''} c/u</div>
+      <div class="grow" style="min-width:60%"><div class="t">${esc(it.desc)}${it.pres === 'UND' ? ' <span class="pill">suelto</span>' : ''}${it.libre ? ' <span class="pill warn">fuera de catálogo</span>' : ''}</div>
+      <div class="s">${esc(it.cod || 'solo pedido')} · Bs ${bs(it.precio)}${it.dsc ? ' − ' + Math.round(it.dsc * 100) + '%' : ''} c/u</div>
       ${it.bajoMin ? '<div class="s" style="color:var(--bad)">Precio por debajo del mínimo</div>' : ''}
       ${falta ? '<div class="s" style="color:var(--bad)">Stock insuficiente (' + esc(stockTxt(p)) + ')</div>' : ''}</div>
       <div style="text-align:right"><div class="money" style="font-weight:700">Bs ${bs(it.sub)}</div></div>
@@ -296,6 +327,14 @@ function pintarItems() {
 }
 function editarLinea(i) {
   const it = carrito.items[i], p = prod(it.cod), cli = cliente(carrito.cliente);
+  if (!p) {
+    modal(`<h3>${esc(it.desc)}</h3><label class="lbl">Precio estimado c/u</label><input id="ePrecio" inputmode="decimal" value="${it.precio}">
+      <br><div class="row"><button class="btn sec grow" id="eCan">Cancelar</button><button class="btn grow" id="eOk">Aplicar</button></div>`, b => {
+      b.querySelector('#eCan').onclick = cerrarModal;
+      b.querySelector('#eOk').onclick = () => { it.precio = r2(Math.max(0, numIn(b.querySelector('#ePrecio').value))); cerrarModal(); renderVender(); };
+    });
+    return;
+  }
   modal(`<h3>${esc(it.desc)}</h3>
     ${p && p.fac > 1 ? `<label class="lbl">Presentación</label><div class="seg" id="ePres"><button data-p="" class="${it.pres === '' ? 'on' : ''}">${esc(p.unidad)} (x${p.fac})</button><button data-p="UND" class="${it.pres === 'UND' ? 'on' : ''}">Suelto (unidad)</button></div>` : ''}
     <label class="lbl">Precio unitario (lista ${esc(cli.lista)}: Bs <span id="ePl"></span>)</label><input id="ePrecio" inputmode="decimal" value="${it.precio}">
@@ -324,6 +363,7 @@ function editarLinea(i) {
 
 async function registrarVenta() {
   if (!carrito.items.length) return;
+  if (carrito.items.some(it => it.libre || !prod(it.cod))) return aviso('Hay repuestos que no están en el catálogo: solo se pueden guardar como PEDIDO.\nQuítelos para registrar la venta (o guarde todo como pedido).');
   const cli = cliente(carrito.cliente);
   const tot = totalCarrito();
   const alertas = [];
@@ -343,13 +383,14 @@ async function registrarVenta() {
   const ahora = new Date();
   const v = {
     nro: 'NM-' + pad(S.seqNM), fecha: hoyISO(ahora), hora: horaHM(ahora), cliente: cli.nombre, nit: cli.nit || '0', lista: cli.lista,
-    pago: carrito.pago, obs: carrito.obs.trim(), estado: 'VIGENTE', enErp: false, vendedor: S.ajustes.vendedor,
+    pago: carrito.pago, obs: carrito.obs.trim(), estado: 'VIGENTE', enErp: false, vendedor: S.ajustes.vendedor, pedido: carrito.pedidoRef || '',
     items: carrito.items.map(it => { lineaInfo(it); return { cod: it.cod, desc: it.desc, pres: it.pres, cant: it.cant, precio: r2(it.precio), dsc: it.dsc || 0, base: it.base, sub: it.sub }; })
   };
   v.bruto = r2(v.items.reduce((s, i) => s + i.cant * i.precio, 0));
   v.total = r2(v.items.reduce((s, i) => s + i.sub, 0));
   if (v.pago === CREDITO) { v.saldoAnt = saldoCliente(cli.nombre); v.vence = sumaDias(v.fecha, cli.dias || S.cat.cfg.diasCredito || 30); }
   S.ventas.push(v); S.seqNM++;
+  if (v.pedido) marcarPedidoEntregado(v.pedido, v.nro);
   if (!guardar()) { S.ventas.pop(); S.seqNM--; return; }
   carrito = Object.assign(nuevoCarrito(), { cliente: 'SIN NOMBRE' });
   ultimaBusqueda = '';
@@ -462,11 +503,15 @@ function renderNotas() {
   const contado = r2(vHoy.filter(v => v.pago !== CREDITO).reduce((s, v) => s + v.total, 0));
   const credito = r2(vHoy.filter(v => v.pago === CREDITO).reduce((s, v) => s + v.total, 0));
   const cobrado = r2(cHoy.reduce((s, c) => s + c.monto, 0));
-  const efectivo = r2(vHoy.filter(v => v.pago === 'EFECTIVO').reduce((s, v) => s + v.total, 0) + cHoy.filter(c => c.forma === 'EFECTIVO').reduce((s, c) => s + c.monto, 0));
+  const gHoy = S.gastos.filter(g => g.fecha === hoy && g.estado === 'VIGENTE');
+  const gastado = r2(gHoy.reduce((s, g) => s + g.monto, 0));
+  const efectivo = r2(vHoy.filter(v => v.pago === 'EFECTIVO').reduce((s, v) => s + v.total, 0) + cHoy.filter(c => c.forma === 'EFECTIVO').reduce((s, c) => s + c.monto, 0)
+    - gHoy.filter(g => g.forma === 'EFECTIVO').reduce((s, g) => s + g.monto, 0));
   $('#main').innerHTML = `<div class="card"><h2>Resumen de hoy</h2>
     <div class="row small"><div class="grow">Ventas al contado</div><div class="money">Bs ${bs(contado)}</div></div>
     <div class="row small"><div class="grow">Ventas a crédito</div><div class="money">Bs ${bs(credito)}</div></div>
     <div class="row small"><div class="grow">Cobros</div><div class="money">Bs ${bs(cobrado)}</div></div>
+    <div class="row small"><div class="grow">Gastos</div><div class="money">− Bs ${bs(gastado)}</div></div>
     <div class="row" style="margin-top:6px;font-weight:700"><div class="grow">Efectivo en mano</div><div class="money">Bs ${bs(efectivo)}</div></div></div>
     <div class="seg" id="fN" style="margin-bottom:12px"><button data-f="hoy" class="${filtroNotas === 'hoy' ? 'on' : ''}">Hoy</button><button data-f="pend" class="${filtroNotas === 'pend' ? 'on' : ''}">Por pasar al ERP</button><button data-f="todo" class="${filtroNotas === 'todo' ? 'on' : ''}">Todas</button></div>
     <div class="card"><div class="list res" id="lN">${docs.length ? docs.map(x => {
@@ -504,6 +549,7 @@ function opcionesDocumento(d, t) {
     b.querySelector('#oAnu')?.addEventListener('click', async () => {
       if (!(await confirmar(`¿Anular ${d.nro}? ${t === 'V' ? 'El stock vuelve al celular.' : 'La deuda vuelve a quedar pendiente.'}`, 'Anular'))) return;
       d.estado = t === 'V' ? 'ANULADA' : 'ANULADO'; d.anuladoEn = new Date().toISOString();
+      if (t === 'V' && d.pedido) revertirPedido(d.pedido);
       guardar(); render(); toast(d.nro + ' anulado');
     });
   });
@@ -550,6 +596,20 @@ function textoTicket(d, t, w = 48, escpos = false, whatsapp = false) {
       L.push(B1 + lr('SALDO TOTAL Bs', bs((d.saldoAnt || 0) + d.total), w) + B0);
     }
     if (d.obs) wrap('Obs.: ' + d.obs, w).forEach(z => L.push(z));
+  } else if (t === 'P') {
+    L.push(B1 + lr('PEDIDO', d.nro, w) + B0);
+    L.push(lr('Fecha: ' + fechaBO(d.fecha) + ' ' + (d.hora || ''), d.estado === 'ANULADO' ? 'ANULADO' : '', w));
+    wrap('Cliente: ' + d.cliente, w).forEach(z => L.push(z));
+    if (d.entrega) L.push('Entrega: ' + fechaBO(d.entrega));
+    L.push(raya);
+    for (const it of d.items) {
+      wrap(it.desc, w).forEach(z => L.push(z));
+      L.push(lr('  ' + fmtN(it.cant) + ' x ' + (it.precio ? bs(it.precio) : 'a cotizar'), it.precio ? bs(r2(it.cant * it.precio)) : '', w));
+    }
+    L.push(raya);
+    if (d.total) L.push(B1 + lr('TOTAL ESTIMADO Bs', bs(d.total), w) + B0);
+    if (d.obs) wrap('Obs.: ' + d.obs, w).forEach(z => L.push(z));
+    wrap(d.estado === 'LISTO' ? 'Su pedido ya está LISTO para entregar.' : 'Le avisaremos cuando esté listo.', w).forEach(z => L.push(z));
   } else {
     L.push(B1 + lr('RECIBO DE COBRO', d.nro, w) + B0);
     L.push(lr('Fecha: ' + fechaBO(d.fecha) + ' ' + d.hora, d.estado !== 'VIGENTE' ? 'ANULADO' : '', w));
@@ -567,7 +627,7 @@ function textoTicket(d, t, w = 48, escpos = false, whatsapp = false) {
   L.push(raya);
   if (d.vendedor) L.push('Atendido por: ' + d.vendedor);
   if (t === 'V' && T.pie && !whatsapp) wrap(T.pie, w).forEach(z => L.push(z));
-  if (!whatsapp) { L.push(''); L.push(cen(t === 'V' ? '¡Gracias por su compra!' : '¡Gracias por su pago!')); }
+  if (!whatsapp) { L.push(''); L.push(cen(t === 'V' ? '¡Gracias por su compra!' : t === 'P' ? '¡Gracias por su pedido!' : '¡Gracias por su pago!')); }
   if (escpos) L.push('\n\n\n');
   else if (!whatsapp) L.push('', '');
   return L.join('\n');
@@ -719,9 +779,189 @@ function pdfCarta(jsPDF, d, t) {
   return doc;
 }
 
+// ------------------------------------------------------------------ PEDIDOS
+const pillEstado = e => ({ PENDIENTE: '<span class="pill warn">pendiente</span>', LISTO: '<span class="pill ok">LISTO</span>', ENTREGADO: '<span class="pill">entregado</span>', ANULADO: '<span class="pill bad">anulado</span>' })[e] || '';
+const abierto = p => p.estado === 'PENDIENTE' || p.estado === 'LISTO';
+function marcarEnviadosPG() {
+  const t = ahoraTxt();
+  for (const p of S.pedidos) if (!p.enErp) p.enviadoEn = t;
+  for (const g of S.gastos) if (!g.enErp) g.enviadoEn = t;
+  for (const n of Object.keys(S.pedCambios)) if (!S.pedCambios[n].enviadoEn) S.pedCambios[n].enviadoEn = t;
+}
+// pedidos del celular + los que trae el catálogo del ERP (con los cambios hechos aquí)
+function listaPedidos() {
+  const out = [], locales = new Set(S.pedidos.map(p => p.nro));
+  for (const p of S.pedidos) out.push(Object.assign({ local: true }, p));
+  for (const e of (S.cat?.ped || [])) {
+    if (locales.has(e[0])) continue;
+    const p = { nro: e[0], fecha: e[1], hora: e[2], cliente: e[3], tel: e[4], entrega: e[5], estado: e[6], total: +e[7] || 0, venta: e[8], obs: e[9], local: false, enErp: true,
+      items: (e[10] || []).map(i => ({ cod: i[0], desc: i[1], pres: i[2], cant: +i[3] || 0, precio: +i[4] || 0 })) };
+    const c = S.pedCambios[p.nro]; if (c) { p.estado = c.estado; if (c.venta) p.venta = c.venta; }
+    out.push(p);
+  }
+  return out;
+}
+const buscarPedido = nro => listaPedidos().find(p => p.nro === nro);
+function marcarPedidoEntregado(ref, venta) {
+  const p = S.pedidos.find(x => x.nro === ref);
+  if (p) { p.estado = 'ENTREGADO'; p.venta = venta; if (p.enErp) { p.enErp = false; p.reenvio = true; } p.enviadoEn = ''; }
+  else S.pedCambios[ref] = { estado: 'ENTREGADO', venta, enviar: false, enviadoEn: '' };
+}
+function revertirPedido(ref) {
+  const p = S.pedidos.find(x => x.nro === ref);
+  if (p && p.estado === 'ENTREGADO') { p.estado = 'PENDIENTE'; p.venta = ''; }
+  else if (S.pedCambios[ref] && S.pedCambios[ref].estado === 'ENTREGADO') delete S.pedCambios[ref];
+}
+function guardarPedido() {
+  if (!carrito.items.length) return;
+  const cli = cliente(carrito.cliente);
+  modal(`<h3>Guardar pedido</h3><div class="muted">${esc(cli.nombre)} · ${carrito.items.length} ítem(s) · Bs ${bs(totalCarrito())} estimado</div>
+    ${cli.nombre.toUpperCase() === 'SIN NOMBRE' ? '<div class="warnbox" style="margin-top:8px">Mejor elija el cliente (botón Cambiar) para poder avisarle cuando llegue.</div>' : ''}
+    <label class="lbl">¿Para cuándo lo necesita?</label><input id="pEnt" type="date" value="${sumaDias(hoyISO(), 1)}">
+    <label class="lbl">Teléfono / WhatsApp del cliente</label><input id="pTel" inputmode="tel" value="${esc(cli.tel || '')}">
+    <div class="muted" style="margin-top:6px">El pedido no descuenta stock. Cuando lo entregue, ábralo en Pedidos y toque ENTREGAR.</div>
+    <br><div class="row"><button class="btn sec grow" id="pCan">Volver</button><button class="btn grow" id="pOk">Guardar pedido</button></div>`, b => {
+    b.querySelector('#pCan').onclick = cerrarModal;
+    b.querySelector('#pOk').onclick = () => {
+      const ahora = new Date();
+      const p = { nro: 'PM-' + pad(S.seqPM), fecha: hoyISO(ahora), hora: horaHM(ahora), cliente: cli.nombre, tel: b.querySelector('#pTel').value.trim(),
+        entrega: b.querySelector('#pEnt').value || '', obs: (carrito.obs || '').trim(), estado: 'PENDIENTE', venta: '', enErp: false, vendedor: S.ajustes.vendedor,
+        items: carrito.items.map(it => { lineaInfo(it); return { cod: it.cod || '', desc: it.desc + (it.pres === 'UND' ? ' (suelto)' : ''), pres: it.pres || '', cant: it.cant, precio: r2(it.precio * (1 - (it.dsc || 0))) }; }) };
+      p.total = r2(p.items.reduce((s, i) => s + r2(i.cant * i.precio), 0));
+      S.pedidos.push(p); S.seqPM++;
+      if (!guardar()) { S.pedidos.pop(); S.seqPM--; return; }
+      cerrarModal();
+      carrito = nuevoCarrito(); ultimaBusqueda = '';
+      render();
+      opcionesPedido(p.nro);
+    };
+  });
+}
+let filtroPed = 'abiertos';
+function renderPedidos() {
+  let ps = listaPedidos();
+  const ab = ps.filter(abierto), hoy = hoyISO();
+  if (filtroPed === 'abiertos') ps = ab;
+  ps.sort((a, b) => (abierto(b) - abierto(a)) || (b.fecha + (b.hora || '') + b.nro).localeCompare(a.fecha + (a.hora || '') + a.nro));
+  const nListo = ab.filter(p => p.estado === 'LISTO').length;
+  $('#main').innerHTML = `<div class="card"><h2>Pedidos de talleres</h2>
+    <div class="small">${ab.length} abierto(s)${nListo ? ` · <b style="color:var(--ok)">${nListo} LISTO(S) para entregar</b>` : ''}</div>
+    <div class="muted" style="margin-top:6px">Para tomar un pedido: en <b>Vender</b> arme la lista (puede agregar repuestos que no están en el catálogo) y toque <b>GUARDAR PEDIDO</b>.</div>
+    <br><button class="btn block" id="pNuevo">+ NUEVO PEDIDO</button></div>
+    <div class="seg" id="fP" style="margin-bottom:12px"><button data-f="abiertos" class="${filtroPed === 'abiertos' ? 'on' : ''}">Abiertos</button><button data-f="todos" class="${filtroPed === 'todos' ? 'on' : ''}">Todos</button></div>
+    <div class="card"><div class="list res" id="lP">${ps.length ? ps.map(p => `<div class="it" data-n="${esc(p.nro)}"><div class="grow"><div class="t">${esc(p.nro)} · ${esc(p.cliente)}</div>
+      <div class="s">${fechaBO(p.fecha)}${p.entrega ? ' · entrega ' + fechaBO(p.entrega) : ''} · ${p.items.length} ítem(s) ${pillEstado(p.estado)}${abierto(p) && p.entrega && p.entrega < hoy ? ' <span class="pill bad">atrasado</span>' : ''}${p.local && !p.enErp ? ' <span class="pill warn">falta ERP</span>' : ''}</div></div>
+      <div class="money" style="font-weight:700">${p.total ? 'Bs ' + bs(p.total) : ''}</div></div>`).join('') : '<div class="empty">Sin pedidos</div>'}</div></div>`;
+  $('#pNuevo').onclick = () => { ir('vender'); toast('Arme el pedido y toque GUARDAR PEDIDO', 3500); };
+  $('#fP').onclick = e => { const x = e.target.closest('button'); if (x) { filtroPed = x.dataset.f; renderPedidos(); } };
+  $('#lP').onclick = e => { const it = e.target.closest('.it'); if (it) opcionesPedido(it.dataset.n); };
+}
+function opcionesPedido(nro) {
+  const p = buscarPedido(nro); if (!p) return;
+  const tel = p.tel || cliente(p.cliente).tel || '';
+  modal(`<h3>Pedido ${esc(p.nro)} ${pillEstado(p.estado)}</h3>
+    <div class="muted">${esc(p.cliente)}${p.venta ? ' · venta ' + esc(p.venta) : ''}${p.local ? '' : ' · registrado en el ERP'}</div>
+    <pre class="ticket" style="margin-top:10px">${esc(textoTicket(p, 'P', Math.min(S.ajustes.cols, 42)))}</pre>
+    ${abierto(p) ? `<button class="btn or block" id="qEnt">ENTREGAR (VENDER)</button><br><br>` : ''}
+    <div class="row"><button class="btn sec grow" id="qWa">WhatsApp${tel ? ' ' + esc(tel) : ''}</button><button class="btn sec grow" id="qImp">Imprimir</button></div><br>
+    ${abierto(p) ? `<button class="btn bad block" id="qAnu">Anular pedido</button><br><br>` : ''}
+    <button class="btn sec block" id="qCer">Cerrar</button>`, b => {
+    b.querySelector('#qCer').onclick = cerrarModal;
+    b.querySelector('#qWa').onclick = () => abrirWhatsApp(tel, textoTicket(p, 'P', 40, false, true));
+    b.querySelector('#qImp').onclick = () => imprimirRawBT(textoTicket(p, 'P', S.ajustes.cols, S.ajustes.escpos));
+    b.querySelector('#qEnt')?.addEventListener('click', () => { cerrarModal(); entregarPedido(p.nro); });
+    b.querySelector('#qAnu')?.addEventListener('click', async () => {
+      if (!(await confirmar(`¿Anular el pedido ${p.nro} de ${p.cliente}?`, 'Anular'))) return;
+      anularPedido(p.nro); render(); toast(p.nro + ' anulado');
+    });
+  });
+}
+function anularPedido(nro) {
+  const p = S.pedidos.find(x => x.nro === nro);
+  if (p) { p.estado = 'ANULADO'; if (p.enErp) { p.enErp = false; p.reenvio = true; } p.enviadoEn = ''; }
+  else S.pedCambios[nro] = { estado: 'ANULADO', venta: '', enviar: true, enviadoEn: '' };
+  guardar();
+}
+async function entregarPedido(nro) {
+  const p = buscarPedido(nro); if (!p) return;
+  if (carrito.items.length && !(await confirmar('La nota de venta actual tiene repuestos. ¿Reemplazarla por este pedido?', 'Reemplazar'))) return;
+  const cli = cliente(p.cliente), libres = [];
+  carrito = Object.assign(nuevoCarrito(), { cliente: cli.nombre, pedidoRef: p.nro, obs: 'Pedido ' + p.nro });
+  for (const it of p.items) {
+    const pr = it.cod ? prod(it.cod) : null;
+    if (!pr) { libres.push('· ' + it.desc + ' x ' + fmtN(it.cant)); continue; }
+    const suelto = it.pres === 'UND' && pr.fac > 1;
+    const lista = precioDe(pr, cli.lista, suelto);
+    carrito.items.push({ cod: pr.cod, desc: pr.desc, pres: suelto ? 'UND' : '', cant: it.cant, precio: it.precio > 0 ? it.precio : lista, dsc: 0, manual: it.precio > 0 && Math.abs(it.precio - lista) > 0.001 });
+  }
+  ultimaBusqueda = '';
+  ir('vender');
+  if (libres.length) aviso('Estos repuestos del pedido no están en el catálogo del celular y no se agregaron:\n' + libres.join('\n') +
+    '\n\nCréelos en el ERP (NUEVO REPUESTO + COMPRA), sincronice, y véndalos. O véndalos aparte.', 'Revise el pedido');
+}
+
+// ------------------------------------------------------------------ GASTOS
+const CATS_DEF = ['COMBUSTIBLE', 'TRANSPORTE / PASAJES', 'ALIMENTACIÓN', 'TELÉFONO / INTERNET', 'FLETE / ENVÍOS', 'MANTENIMIENTO VEHÍCULO', 'OTROS'];
+let gastoCat = '', gastoForma = 'EFECTIVO';
+function renderGastos() {
+  const cats = S.cat?.catGastos?.length ? S.cat.catGastos : CATS_DEF;
+  const hoy = hoyISO(), mes = hoy.slice(0, 7);
+  const vig = S.gastos.filter(g => g.estado === 'VIGENTE');
+  const tHoy = r2(vig.filter(g => g.fecha === hoy).reduce((s, g) => s + g.monto, 0));
+  const tMes = r2(vig.filter(g => g.fecha.slice(0, 7) === mes).reduce((s, g) => s + g.monto, 0));
+  const lista = S.gastos.slice().sort((a, b) => (b.fecha + b.hora + b.nro).localeCompare(a.fecha + a.hora + a.nro)).slice(0, 60);
+  $('#main').innerHTML = `<div class="card"><h2>Nuevo gasto</h2>
+    <label class="lbl">Categoría</label><div class="chips" id="gCats">${cats.map(c => `<button class="chip ${gastoCat === c ? 'on' : ''}" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+    <label class="lbl">Monto (Bs)</label><input id="gMonto" inputmode="decimal" placeholder="0.00">
+    <label class="lbl">Detalle (opcional)</label><input id="gDet" placeholder="Ej.: gasolina 20 lt, pasaje a El Alto">
+    <label class="lbl">Forma de pago</label><div class="seg" id="gForma">${['EFECTIVO', 'QR', 'TRANSFERENCIA'].map(f => `<button data-f="${f}" class="${gastoForma === f ? 'on' : ''}">${f === 'TRANSFERENCIA' ? 'TRANSF.' : f}</button>`).join('')}</div>
+    <br><button class="btn ok block" id="gReg">REGISTRAR GASTO</button></div>
+    <div class="card"><div class="row small"><div class="grow">Gastos de hoy</div><div class="money">Bs ${bs(tHoy)}</div></div>
+    <div class="row small"><div class="grow">Este mes (anotados en el celular)</div><div class="money">Bs ${bs(tMes)}</div></div></div>
+    <div class="card"><div class="list res" id="lG">${lista.length ? lista.map(g => `<div class="it" data-n="${esc(g.nro)}"><div class="grow"><div class="t">${esc(g.cat)}${g.det ? ' · ' + esc(g.det) : ''}</div>
+      <div class="s">${esc(g.nro)} · ${fechaBO(g.fecha)} ${esc(g.hora)} · ${esc(g.forma)}${g.estado !== 'VIGENTE' ? ' <span class="pill bad">anulado</span>' : ''}${g.enErp ? ' <span class="pill ok">en ERP</span>' : ' <span class="pill warn">falta ERP</span>'}</div></div>
+      <div class="money" style="font-weight:700">Bs ${bs(g.monto)}</div></div>`).join('') : '<div class="empty">Sin gastos anotados</div>'}</div></div>`;
+  $('#gCats').onclick = e => { const x = e.target.closest('button'); if (!x) return; gastoCat = x.dataset.c; document.querySelectorAll('#gCats .chip').forEach(y => y.classList.toggle('on', y === x)); };
+  $('#gForma').onclick = e => { const x = e.target.closest('button'); if (!x) return; gastoForma = x.dataset.f; document.querySelectorAll('#gForma button').forEach(y => y.classList.toggle('on', y === x)); };
+  $('#gReg').onclick = () => registrarGasto(gastoCat, numIn($('#gMonto').value), $('#gDet').value, gastoForma);
+  $('#lG').onclick = e => { const it = e.target.closest('.it'); if (it) opcionesGasto(it.dataset.n); };
+}
+function registrarGasto(cat, monto, det, forma) {
+  if (!cat) return toast('Elija la categoría');
+  monto = r2(monto);
+  if (!(monto > 0)) return toast('Escriba el monto');
+  const ahora = new Date();
+  const g = { nro: 'GM-' + pad(S.seqGM), fecha: hoyISO(ahora), hora: horaHM(ahora), cat, det: String(det || '').trim().toUpperCase(), monto, forma: forma || 'EFECTIVO',
+    estado: 'VIGENTE', enErp: false, vendedor: S.ajustes.vendedor };
+  S.gastos.push(g); S.seqGM++;
+  if (!guardar()) { S.gastos.pop(); S.seqGM--; return; }
+  gastoCat = '';
+  render(); toast('Gasto ' + g.nro + ' registrado: Bs ' + bs(monto));
+  return g;
+}
+function opcionesGasto(nro) {
+  const g = S.gastos.find(x => x.nro === nro); if (!g) return;
+  modal(`<h3>Gasto ${esc(g.nro)}</h3><div>${esc(g.cat)}${g.det ? '<br>' + esc(g.det) : ''}</div>
+    <div class="muted">${fechaBO(g.fecha)} ${esc(g.hora)} · ${esc(g.forma)} · <b>Bs ${bs(g.monto)}</b>${g.estado !== 'VIGENTE' ? ' · ANULADO' : ''}</div><br>
+    ${g.estado === 'VIGENTE' ? '<button class="btn bad block" id="gAnu">Anular gasto</button><br><br>' : ''}
+    <button class="btn sec block" id="gCer">Cerrar</button>`, b => {
+    b.querySelector('#gCer').onclick = cerrarModal;
+    b.querySelector('#gAnu')?.addEventListener('click', async () => {
+      if (!(await confirmar(`¿Anular el gasto ${g.nro} (Bs ${bs(g.monto)})?`, 'Anular'))) return;
+      anularGasto(g.nro); render(); toast(g.nro + ' anulado');
+    });
+  });
+}
+function anularGasto(nro) {
+  const g = S.gastos.find(x => x.nro === nro); if (!g) return;
+  g.estado = 'ANULADO'; if (g.enErp) { g.enErp = false; g.reenvio = true; } g.enviadoEn = '';
+  guardar();
+}
+
 // ------------------------------------------------------------------ MENÚ
 function renderMenu() {
   const nV = S.ventas.filter(v => !v.enErp).length, nC = S.cobros.filter(c => !c.enErp).length, nK = S.clientesNuevos.length;
+  const nPG = pendPedidos().length + Object.keys(S.pedCambios).filter(n => S.pedCambios[n].enviar).length + pendGastos().length;
   $('#main').innerHTML = `
   <div class="card"><h2>Sincronizar por internet</h2>
     ${syncListo() ? `<button class="btn block" id="mSync">SINCRONIZAR AHORA</button>
@@ -733,8 +973,8 @@ function renderMenu() {
       <label class="lbl">Clave</label><input id="sClave" value="${esc(S.sync.clave)}" autocomplete="off">
       <br><button class="btn sec block" id="sGuardar" style="margin-top:8px">Guardar y probar</button></details></div>
   <div class="card"><h2>Pasar al ERP por archivo</h2>
-    ${nV + nC + nK ? `<div class="warnbox">${nV} nota(s), ${nC} cobro(s) y ${nK} cliente(s) nuevo(s) todavía no están en el ERP.</div>` : '<div class="okbox">Todo lo del celular ya está en el ERP.</div>'}
-    <button class="btn or block" id="mEnviar" ${nV + nC + nK ? '' : 'disabled'}>ENVIAR VENTAS AL ERP</button>
+    ${nV + nC + nK + nPG ? `<div class="warnbox">${nV} nota(s), ${nC} cobro(s), ${nK} cliente(s) nuevo(s)${nPG ? ` y ${nPG} pedido(s)/gasto(s)` : ''} todavía no están en el ERP.</div>` : '<div class="okbox">Todo lo del celular ya está en el ERP.</div>'}
+    <button class="btn or block" id="mEnviar" ${nV + nC + nK + nPG ? '' : 'disabled'}>ENVIAR VENTAS AL ERP</button>
     <div class="muted" style="margin-top:6px">Genera un archivo .txt: mándelo a su PC (WhatsApp) y en el ERP use <b>IMPORTAR VENTAS DEL CELULAR</b>. Puede enviarlo las veces que quiera: el ERP no duplica.</div>
     ${S.ultEnvio ? `<div class="muted" style="margin-top:4px">Último envío: ${esc(S.ultEnvio)}</div>` : ''}</div>
   <div class="card"><h2>Catálogo del ERP</h2>
@@ -803,6 +1043,24 @@ function cargarCatalogo(o, silencioso = false) {
   const lim = sumaDias(hoyISO(), -60);
   S.ventas = S.ventas.filter(v => !(v.enErp && v.fecha < lim));
   S.cobros = S.cobros.filter(c => !(c.enErp && c.fecha < lim));
+  // pedidos y gastos: "en ERP" si el ERP los tiene y, si se reenviaron (anulado/entregado), el catálogo es posterior al envío
+  const impPM = new Set(o.imp?.PM || []), impGM = new Set(o.imp?.GM || []), gen = o.generado || '';
+  const pedErp = new Map((o.ped || []).map(x => [x[0], x]));
+  for (const p of S.pedidos) {
+    if (!p.enErp && impPM.has(p.nro) && (!p.reenvio || (p.enviadoEn && gen > p.enviadoEn))) { p.enErp = true; p.reenvio = false; marcadas++; }
+    else if (!p.enErp && !impPM.has(p.nro) && p.estado === 'ANULADO' && p.enviadoEn && gen > p.enviadoEn) p.enErp = true;
+    const e = pedErp.get(p.nro);
+    if (e && p.enErp && e[6] !== p.estado && (e[6] === 'ENTREGADO' || e[6] === 'ANULADO' || (e[6] === 'LISTO' && p.estado === 'PENDIENTE'))) { p.estado = e[6]; if (e[8]) p.venta = e[8]; }
+  }
+  for (const g of S.gastos) {
+    if (!g.enErp && impGM.has(g.nro) && (!g.reenvio || (g.enviadoEn && gen > g.enviadoEn))) { g.enErp = true; g.reenvio = false; marcadas++; }
+    else if (!g.enErp && !impGM.has(g.nro) && g.estado !== 'VIGENTE' && g.enviadoEn && gen > g.enviadoEn) g.enErp = true;
+  }
+  for (const n of Object.keys(S.pedCambios)) if (S.pedCambios[n].enviadoEn && gen > S.pedCambios[n].enviadoEn) delete S.pedCambios[n];
+  S.seqPM = Math.max(S.seqPM || 1, (+o.imp?.ultPM || 0) + 1);
+  S.seqGM = Math.max(S.seqGM || 1, (+o.imp?.ultGM || 0) + 1);
+  S.pedidos = S.pedidos.filter(p => !(p.enErp && p.fecha < lim && (p.estado === 'ENTREGADO' || p.estado === 'ANULADO')));
+  S.gastos = S.gastos.filter(g => !(g.enErp && g.fecha < lim));
   S.cat = o;
   if (o.sync && o.sync.url) { S.sync.url = o.sync.url; S.sync.clave = o.sync.clave || ''; }
   guardar(); indexar(); render();
@@ -828,10 +1086,16 @@ function textoParaErp() {
   const L = ['ERP-REPUESTOS-VENTAS\t1\t' + limpia(S.ajustes.vendedor) + '\t' + new Date().toISOString()];
   for (const c of S.clientesNuevos) L.push(['K', c.nombre, c.nit, c.tel, c.lista, c.dir, c.tipo].map(limpia).join('\t'));
   for (const v of S.ventas.filter(v => !v.enErp)) {
-    L.push(['V', v.nro, v.fecha, v.hora, v.cliente, v.nit, v.lista, v.pago, v.total.toFixed(2), (v.vendedor ? 'Vendió ' + v.vendedor + '. ' : '') + v.obs, v.estado].map(limpia).join('\t'));
+    L.push(['V', v.nro, v.fecha, v.hora, v.cliente, v.nit, v.lista, v.pago, v.total.toFixed(2), (v.vendedor ? 'Vendió ' + v.vendedor + '. ' : '') + v.obs, v.estado, v.pedido || ''].map(limpia).join('\t'));
     for (const it of v.items) L.push(['D', v.nro, it.cod, it.pres, String(it.cant), it.precio.toFixed(2), String(it.dsc || 0)].map(limpia).join('\t'));
   }
   for (const c of S.cobros.filter(c => !c.enErp)) L.push(['C', c.nro, c.fecha, c.hora, c.cliente, c.monto.toFixed(2), c.forma, c.obs, c.estado].map(limpia).join('\t'));
+  for (const p of S.pedidos.filter(p => !p.enErp)) {
+    L.push(['P', p.nro, p.fecha, p.hora, p.cliente, p.tel, p.entrega || '', p.total.toFixed(2), (p.vendedor ? 'Tomó ' + p.vendedor + '. ' : '') + (p.obs || ''), p.estado, p.venta || ''].map(limpia).join('\t'));
+    for (const it of p.items) L.push(['Q', p.nro, it.cod || '', it.desc, it.pres || '', String(it.cant), (+it.precio || 0).toFixed(2)].map(limpia).join('\t'));
+  }
+  for (const n of Object.keys(S.pedCambios)) if (S.pedCambios[n].enviar) L.push(['P', n, '', '', '', '', '', '', '', S.pedCambios[n].estado, S.pedCambios[n].venta || ''].map(limpia).join('\t'));
+  for (const g of S.gastos.filter(g => !g.enErp)) L.push(['G', g.nro, g.fecha, g.hora, g.cat, g.det, g.monto.toFixed(2), g.forma, g.estado].map(limpia).join('\t'));
   return L.join('\r\n') + '\r\n';
 }
 async function enviarAlErp() {
@@ -842,6 +1106,7 @@ async function enviarAlErp() {
   if (ok) {
     for (const v of S.ventas) if (!v.enErp) v.enviado = true;
     for (const c of S.cobros) if (!c.enErp) c.enviado = true;
+    marcarEnviadosPG();
     S.ultEnvio = fechaBO(hoyISO(ahora)) + ' ' + horaHM(ahora);
     guardar(); render();
     aviso('Mande el archivo a su PC y en el ERP use IMPORTAR VENTAS DEL CELULAR.\n\nDespués, en el ERP use ENVIAR CATÁLOGO AL CELULAR y cárguelo aquí: así estas notas quedan marcadas como "en ERP".', 'Archivo listo');
@@ -871,15 +1136,16 @@ async function sincronizar(silencioso = false) {
   sincronizando = true; $('#hSync').classList.add('gira');
   let subidas = 0, res = null;
   try {
-    const nV = S.ventas.filter(v => !v.enErp).length, nC = S.cobros.filter(c => !c.enErp).length, nK = S.clientesNuevos.length;
-    if (nV + nC + nK) {
+    const nTot = totalPendientes();
+    if (nTot) {
       const txt = textoParaErp();
       const sinCab = txt.slice(txt.indexOf('\n'));        // la cabecera lleva la hora: no cuenta para comparar
       if (sinCab !== S.sync.ultTexto) {
         await llamarBuzon({ accion: 'subirVentas', vendedor: S.ajustes.vendedor, datos: txt });
         for (const v of S.ventas) if (!v.enErp) v.enviado = true;
         for (const c of S.cobros) if (!c.enErp) c.enviado = true;
-        S.sync.ultTexto = sinCab; subidas = nV + nC + nK;
+        marcarEnviadosPG();
+        S.sync.ultTexto = sinCab; subidas = nTot;
       }
     }
     const o = await llamarBuzon({ accion: 'bajarCatalogo' });
@@ -908,4 +1174,4 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 window.addEventListener('beforeunload', guardar);
 // para pruebas automáticas
-window.__app = { sincronizar, llamarBuzon, pdfB64: (d, t, tam) => { const { jsPDF } = window.jspdf; return (tam === '80' ? pdf80(jsPDF, d, t) : pdfCarta(jsPDF, d, t)).output('datauristring'); }, S: () => S, cargarCatalogo, textoParaErp, textoTicket, numLetras, buscar, saldoCliente, deudas, stockDisp: c => stockDisp(prod(c)), carrito: () => carrito, agregar, registrarVenta };
+window.__app = { sincronizar, llamarBuzon, listaPedidos, entregarPedido, anularPedido, registrarGasto, anularGasto, guardarPedido, itemLibre, totalPendientes, carritoSet: c => { carrito = c; }, ir, pdfB64: (d, t, tam) => { const { jsPDF } = window.jspdf; return (tam === '80' ? pdf80(jsPDF, d, t) : pdfCarta(jsPDF, d, t)).output('datauristring'); }, S: () => S, cargarCatalogo, textoParaErp, textoTicket, numLetras, buscar, saldoCliente, deudas, stockDisp: c => stockDisp(prod(c)), carrito: () => carrito, agregar, registrarVenta };
