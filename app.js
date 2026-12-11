@@ -4,7 +4,7 @@
    Ventas y cobros: archivo .txt que se importa en el ERP (IMPORTAR VENTAS DEL CELULAR).
    Por internet: botón SINCRONIZAR (buzón en una hoja de Google del dueño; mismos formatos). */
 'use strict';
-const APP_VER = '1.2.0';
+const APP_VER = '1.4.0';
 const KEY = 'erpcel_v1';
 const LISTAS = ['PÚBLICO', 'TALLER', 'MAYORISTA'];
 const PAGOS = ['EFECTIVO', 'QR', 'TRANSFERENCIA', 'CRÉDITO'];
@@ -184,9 +184,13 @@ function cabecera() {
   const nP = pendVentas().length + pendCobros().length + S.ventas.filter(v => !v.enErp && v.estado === 'ANULADA').length + pendPedidos().length + pendGastos().length;
   const b = $('#hEstado');
   if (!S.cat) { b.textContent = 'sin catálogo'; b.className = 'badge alert'; }
-  else if (nP) { b.textContent = nP + ' por pasar al ERP'; b.className = 'badge alert'; }
+  else if (nP && syncListo() && !S.sync.error && subidoAlBuzon()) { b.textContent = nP + ' enviado(s), el ERP los registra'; b.className = 'badge'; }
+  else if (nP) { b.textContent = nP + (syncListo() ? (S.sync.error || navigator.onLine === false ? ' sin enviar (sin internet)' : ' enviando...') : ' por pasar al ERP'); b.className = 'badge alert'; }
   else { b.textContent = 'al día'; b.className = 'badge'; }
   $('#hSync').classList.toggle('hide', !syncListo());
+}
+function subidoAlBuzon() {
+  try { const t = textoParaErp(); return t.slice(t.indexOf('\n')) === S.sync.ultTexto; } catch (e) { return false; }
 }
 function render() {
   cabecera();
@@ -392,6 +396,7 @@ async function registrarVenta() {
   S.ventas.push(v); S.seqNM++;
   if (v.pedido) marcarPedidoEntregado(v.pedido, v.nro);
   if (!guardar()) { S.ventas.pop(); S.seqNM--; return; }
+  pedirSync();
   carrito = Object.assign(nuevoCarrito(), { cliente: 'SIN NOMBRE' });
   ultimaBusqueda = '';
   render();
@@ -440,7 +445,7 @@ function nuevoCliente(cb) {
       if (clientes().has(nombre)) { cerrarModal(); toast('Ese cliente ya existe'); return cb(clientes().get(nombre).nombre); }
       S.clientesNuevos.push({ nombre, nit: b.querySelector('#nNit').value.trim() || '0', tel: b.querySelector('#nTel').value.trim(), dir: b.querySelector('#nDir').value.trim(),
         tipo, lista: tipo === 'PARTICULAR' ? 'PÚBLICO' : tipo });
-      guardar(); cerrarModal(); toast('Cliente registrado'); cb(nombre);
+      guardar(); cerrarModal(); toast('Cliente registrado'); cb(nombre); pedirSync();
     };
   });
 }
@@ -484,6 +489,7 @@ function renderCobrar() {
       estado: 'VIGENTE', enErp: false, saldoAnt: sal, saldoNuevo: r2(sal - monto), aplicado, vendedor: S.ajustes.vendedor };
     S.cobros.push(c); S.seqCM++;
     if (!guardar()) { S.cobros.pop(); S.seqCM--; return; }
+    pedirSync();
     cobroCliente = null; render();
     opcionesDocumento(c, 'C');
   };
@@ -550,7 +556,7 @@ function opcionesDocumento(d, t) {
       if (!(await confirmar(`¿Anular ${d.nro}? ${t === 'V' ? 'El stock vuelve al celular.' : 'La deuda vuelve a quedar pendiente.'}`, 'Anular'))) return;
       d.estado = t === 'V' ? 'ANULADA' : 'ANULADO'; d.anuladoEn = new Date().toISOString();
       if (t === 'V' && d.pedido) revertirPedido(d.pedido);
-      guardar(); render(); toast(d.nro + ' anulado');
+      guardar(); render(); toast(d.nro + ' anulado'); pedirSync();
     });
   });
 }
@@ -830,6 +836,7 @@ function guardarPedido() {
       p.total = r2(p.items.reduce((s, i) => s + r2(i.cant * i.precio), 0));
       S.pedidos.push(p); S.seqPM++;
       if (!guardar()) { S.pedidos.pop(); S.seqPM--; return; }
+      pedirSync();
       cerrarModal();
       carrito = nuevoCarrito(); ultimaBusqueda = '';
       render();
@@ -880,7 +887,7 @@ function anularPedido(nro) {
   const p = S.pedidos.find(x => x.nro === nro);
   if (p) { p.estado = 'ANULADO'; if (p.enErp) { p.enErp = false; p.reenvio = true; } p.enviadoEn = ''; }
   else S.pedCambios[nro] = { estado: 'ANULADO', venta: '', enviar: true, enviadoEn: '' };
-  guardar();
+  guardar(); pedirSync();
 }
 async function entregarPedido(nro) {
   const p = buscarPedido(nro); if (!p) return;
@@ -935,6 +942,7 @@ function registrarGasto(cat, monto, det, forma) {
     estado: 'VIGENTE', enErp: false, vendedor: S.ajustes.vendedor };
   S.gastos.push(g); S.seqGM++;
   if (!guardar()) { S.gastos.pop(); S.seqGM--; return; }
+  pedirSync();
   gastoCat = '';
   render(); toast('Gasto ' + g.nro + ' registrado: Bs ' + bs(monto));
   return g;
@@ -955,7 +963,7 @@ function opcionesGasto(nro) {
 function anularGasto(nro) {
   const g = S.gastos.find(x => x.nro === nro); if (!g) return;
   g.estado = 'ANULADO'; if (g.enErp) { g.enErp = false; g.reenvio = true; } g.enviadoEn = '';
-  guardar();
+  guardar(); pedirSync();
 }
 
 // ------------------------------------------------------------------ MENÚ
@@ -965,7 +973,8 @@ function renderMenu() {
   $('#main').innerHTML = `
   <div class="card"><h2>Sincronizar por internet</h2>
     ${syncListo() ? `<button class="btn block" id="mSync">SINCRONIZAR AHORA</button>
-      <div class="muted" style="margin-top:6px">Sube sus notas y cobros al buzón y baja el stock, precios y deudas que dejó el ERP. En la PC use <b>SINCRONIZAR CELULAR</b>.</div>
+      <div class="muted" style="margin-top:6px"><b>Es automático:</b> cada nota, cobro, pedido o gasto se envía solo apenas hay internet, y cada 2 minutos se baja el stock, precios y deudas al día. El ERP los registra solo mientras está abierto en la PC. Este botón lo hace al instante.</div>
+      ${S.sync.error ? `<div class="warnbox" style="margin-top:6px">Último intento sin conexión: ${esc(S.sync.error)}. Se reintenta solo.</div>` : ''}
       ${S.sync.ult ? `<div class="muted" style="margin-top:4px">Última sincronización: ${esc(S.sync.ult)}</div>` : ''}`
     : '<div class="small">Todavía no está configurado. Se configura solo al cargar un catálogo del ERP que ya tenga la sincronización activada, o escriba aquí los datos.</div>'}
     <details style="margin-top:8px"><summary class="small">Datos del buzón</summary>
@@ -991,6 +1000,9 @@ function renderMenu() {
   <div class="card"><h2>Respaldo</h2>
     <div class="row"><button class="btn sec grow" id="mResp">Guardar respaldo</button><button class="btn sec grow" id="mRest">Restaurar</button></div>
     <div class="muted" style="margin-top:6px">El respaldo guarda todo lo del celular (ventas, cobros, clientes nuevos y catálogo) en un archivo.</div></div>
+  <div class="card"><h2>Empezar de cero</h2>
+    <div class="small">Borra las notas, cobros, pedidos, gastos y clientes nuevos de este celular y reinicia la numeración (NM-000001…). Conserva el catálogo, el buzón y los ajustes. Úselo para quitar pruebas antes de empezar a vender.</div>
+    <br><button class="btn bad block" id="mCero">BORRAR PRUEBAS Y EMPEZAR DE CERO</button></div>
   <div class="card"><h2>Ayuda</h2><div class="small">
     <p><b>Impresora:</b> instale <b>RawBT</b> desde Play Store, empareje la impresora por Bluetooth y elíjala en RawBT. En RawBT › Ajustes ponga la página de códigos <i>CP858</i> o <i>PC850</i> para que salgan las tildes y la ñ.</p>
     <p><b>Instalar como app:</b> en Chrome toque ⋮ › <i>Agregar a pantalla principal</i> (o <i>Instalar app</i>). Funciona sin internet.</p>
@@ -1014,6 +1026,29 @@ function renderMenu() {
   };
   $('#mResp').onclick = () => compartirArchivo(new Blob([JSON.stringify(S)], { type: 'application/json' }), 'respaldo_vendedor_' + hoyISO() + '.json', 'Respaldo', '');
   $('#mRest').onclick = () => $('#fileResp').click();
+  $('#mCero').onclick = empezarDeCero;
+}
+function empezarDeCero() {
+  const n = S.ventas.length + S.cobros.length + S.pedidos.length + S.gastos.length + S.clientesNuevos.length;
+  const nf = totalPendientes();
+  modal(`<h3>Empezar de cero</h3>
+    <div>Se borrarán <b>${n}</b> documento(s) de este celular: ${S.ventas.length} nota(s), ${S.cobros.length} cobro(s), ${S.pedidos.length} pedido(s), ${S.gastos.length} gasto(s) y ${S.clientesNuevos.length} cliente(s) nuevo(s).</div>
+    ${nf ? `<div class="warnbox" style="margin-top:8px">${nf} de ellos todavía NO están en el ERP. Si alguno es una venta real, cancele y páselo al ERP primero.</div>` : ''}
+    <div class="muted" style="margin-top:8px">Se conservan el catálogo, el buzón de internet y los ajustes. Esto no se puede deshacer (salvo con un respaldo).</div>
+    <label class="lbl">Para confirmar escriba BORRAR</label><input id="zConf" autocomplete="off" autocapitalize="characters">
+    <br><div class="row" style="margin-top:10px"><button class="btn sec grow" id="zNo">Cancelar</button><button class="btn bad grow" id="zSi">Borrar todo</button></div>`, b => {
+    b.querySelector('#zNo').onclick = cerrarModal;
+    b.querySelector('#zSi').onclick = () => {
+      if (b.querySelector('#zConf').value.trim().toUpperCase() !== 'BORRAR') return toast('Escriba BORRAR para confirmar');
+      Object.assign(S, { ventas: [], cobros: [], clientesNuevos: [], pedidos: [], gastos: [], pedCambios: {},
+        seqNM: 1, seqCM: 1, seqPM: 1, seqGM: 1, ultEnvio: null });
+      S.sync.ult = null; S.sync.ultTexto = ''; S.sync.catFecha = '';
+      carrito = nuevoCarrito();
+      if (S.cat) cargarCatalogo(S.cat, true);
+      guardar(); cerrarModal(); indexar(); ir('vender');
+      aviso('Listo: el celular quedó limpio. La próxima nota será NM-' + pad(S.seqNM) + '.', 'Empezar de cero');
+    };
+  });
 }
 
 // ------------------------------------------------------------------ archivos
@@ -1063,7 +1098,7 @@ function cargarCatalogo(o, silencioso = false) {
   S.gastos = S.gastos.filter(g => !(g.enErp && g.fecha < lim));
   S.cat = o;
   if (o.sync && o.sync.url) { S.sync.url = o.sync.url; S.sync.clave = o.sync.clave || ''; }
-  guardar(); indexar(); render();
+  guardar(); indexar(); if (silencioso !== 'auto') render();
   const faltan = pendVentas().length + pendCobros().length;
   if (silencioso) return { marcadas, faltan };
   aviso(`Catálogo del ${o.generado} cargado: ${o.p.length} repuestos y ${o.c.length} clientes.` +
@@ -1131,8 +1166,17 @@ async function llamarBuzon(cuerpo, ms = 45000) {
   } finally { clearTimeout(t); }
 }
 let sincronizando = false;
+// Sincronización automática: después de cada venta/cobro/pedido/gasto, al abrir la app,
+// al volver la conexión y cada 2 minutos mientras la app está en pantalla.
+function pedirSync(ms = 1500) {
+  if (!syncListo()) return;
+  clearTimeout(pedirSync._h);
+  pedirSync._h = setTimeout(() => sincronizar('auto'), ms);
+}
 async function sincronizar(silencioso = false) {
+  const auto = silencioso === 'auto';
   if (sincronizando || !syncListo()) return;
+  if (auto && navigator.onLine === false) { cabecera(); return; }
   sincronizando = true; $('#hSync').classList.add('gira');
   let subidas = 0, res = null;
   try {
@@ -1148,28 +1192,48 @@ async function sincronizar(silencioso = false) {
         S.sync.ultTexto = sinCab; subidas = nTot;
       }
     }
-    const o = await llamarBuzon({ accion: 'bajarCatalogo' });
-    if (o.datos) {
-      const cat = JSON.parse(o.datos);
-      if (cat.tipo === 'ERP-REPUESTOS-CATALOGO') res = cargarCatalogo(cat, true);
+    // en automático solo baja el catálogo si el ERP subió uno nuevo (ahorra datos del celular)
+    let bajar = !auto || subidas > 0 || totalPendientes() > 0;
+    if (!bajar) { const pg = await llamarBuzon({ accion: 'ping' }); bajar = !!pg.catalogo && pg.catalogo !== S.sync.catFecha; }
+    if (bajar) {
+      const o = await llamarBuzon({ accion: 'bajarCatalogo' });
+      if (o.datos) {
+        const cat = JSON.parse(o.datos);
+        if (cat.tipo === 'ERP-REPUESTOS-CATALOGO') res = cargarCatalogo(cat, auto ? 'auto' : true);
+        S.sync.catFecha = o.fecha || '';
+      }
     }
     const ahora = new Date();
     S.sync.ult = fechaBO(hoyISO(ahora)) + ' ' + horaHM(ahora);
-    guardar(); render();
+    S.sync.error = '';
+    guardar();
+    if (auto) {                       // no redibuja la pantalla de venta (no se pierde lo que se está escribiendo)
+      cabecera();
+      if (vista === 'notas' || vista === 'menu' || vista === 'pedidos' || vista === 'gastos') render();
+      if (subidas) toast('✓ ' + subidas + ' documento(s) enviados al ERP por internet', 2500);
+      return;
+    }
+    render();
     const msg = (subidas ? `Subidos ${subidas} documento(s). ` : '') +
       (res ? `Catálogo del ${S.cat.generado}.` + (res.faltan ? ` Faltan ${res.faltan} en el ERP: en la PC use SINCRONIZAR CELULAR.` : ' Todo al día.') : 'El ERP todavía no subió catálogo.');
     if (silencioso) toast(msg, 3500); else aviso(msg, 'Sincronizado');
   } catch (err) {
+    S.sync.error = err.message;
     guardar();
+    if (auto) { cabecera(); return; }
     if (silencioso) toast('Sin sincronizar: ' + err.message, 3500);
     else aviso('No se pudo sincronizar: ' + err.message + '\n\nSus ventas siguen guardadas en el celular. También puede usar ENVIAR VENTAS AL ERP (archivo).');
   } finally { sincronizando = false; $('#hSync').classList.remove('gira'); }
 }
 $('#hSync').onclick = () => sincronizar();
+setInterval(() => { if (document.visibilityState === 'visible') sincronizar('auto'); }, 120000);
+window.addEventListener('online', () => pedirSync(500));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pedirSync(800); });
 
 // ------------------------------------------------------------------ inicio
 indexar();
 render();
+pedirSync(3000);
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 window.addEventListener('beforeunload', guardar);
